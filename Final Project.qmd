@@ -1,0 +1,368 @@
+---
+title: "News Sentiments Regarding AI and the Labor Market"
+format: 
+  html: 
+    embed-resources: true
+    self-contained-math: true
+---
+# Introduction
+
+With rising concerns about employment and cost of living, there appears to be an increase in discourse surrounding how artificial intelligence may impact the labor market. Sentiments and predictions about AI's effects on jobs vary widely: companies differ in their commitments to AI implementation within their workforce, social media discussions often reflect uncertainty about the future, and news headlines frequently highlight potential disruptions and risks to the job market.
+
+In this paper, I take a deeper look into these sentiments, as the potential risks of AI are not the only important factors to consider. The coverage and discussion of these risks are vital as well. 
+
+Sentiment among the public and corporations can strongly influence decisions regarding AI adoption and overall confidence in the economy. According to a survey conducted by the Stanford Institute for Human-Centered AI (HAI), respondents in the United States report some of the lowest confidence levels in AI's ability to improve the job market and economy (Capstick 2025). Given the role of news organizations in shaping public sentiment, this study focuses on news coverage of AI and the labor market.
+
+## Research Question and Hypothesis
+
+For this project, I conduct a sentiment analysis of news articles focused on AI and the job market that were published following the emergence of the popular AI chatbot, ChatGPT, in November 2022. Specifically, what sentiments regarding AI have emerged in news coverage, and how have they changed over time, if at all?
+
+Given seemingly increasing concerns about employment and the economy, I hypothesize that themes related to fear and concern will have increased or intensified over the period of interest (November 2022 to September 2025).
+
+# Data Source
+
+Using the Guardian Open Platform, I collected articles published between November 2022 and September 2025 via the Guardian API related to the following query: "ai AND (job OR jobs OR employment OR unemployment OR layoff OR layoffs)". After loading and exploring the dataset, I removed articles that did not explicitly mention AI or artificial intelligence in the title, as many articles in the original dataset appeared unrelated to the topic of interest. 
+
+Below are the data pre-processing steps, which include selecting relevant columns, mutating dates, and cleaning the text portions of the articles
+
+```{r}
+# packages for paper
+library(tidyverse)
+library(jsonlite)
+library(httr)
+library(lubridate)
+library(quanteda)
+library(quanteda.textplots)
+library(tidytext)
+library(dplyr)
+library(textdata)
+library(quanteda.textmodels)
+library(quanteda.dictionaries)
+library(quanteda.sentiment)
+library(ggplot2)
+library(stm)
+
+articles_df <- read.csv("guardian_articles.csv")
+```
+
+```{r}
+# select relevant columns
+articles <- articles_df |> 
+  select(webPublicationDate, sectionId, webTitle, webUrl, fields.trailText, fields.bodyText, )
+
+# change column  names
+articles <- articles |> 
+  rename(
+    date = webPublicationDate,
+    id = sectionId,
+    title = webTitle,
+    url = webUrl,
+    trail_text = fields.trailText,
+    body_text = fields.bodyText
+  )
+
+# convert date column
+articles <- articles |> 
+  mutate(date = as.Date(ymd_hms(date)))
+
+# trim any whitespace
+articles <- articles |> 
+  mutate(body_text = str_trim(body_text))
+
+# remove tags
+articles <- articles |> 
+  mutate(trail_text = str_remove_all(trail_text, "<.*?>"))
+```
+
+```{r}
+print(colnames(articles))
+dim(articles)
+```
+
+The final dataset contains 274 rows, with each row representing an article published between November 2022 and September 2025. The primary columns used in this study are the publication `date`, the article `title`, and the `body_text` (i.e., the full article content). These variables are central to the later sentiment analysis using a dictionary-based approach and structural topic modeling.
+
+# Descriptive Statistics
+
+**Article Count**
+
+Part of my research question is temporal, focusing on trends in article sentiment since the emergence in popularity of AI chatbots. The figure below visualizes the number of Guardian articles related to AI and the job market published each month using a line plot.
+
+```{r}
+n_articles_monthly <- articles |> 
+  mutate(month = floor_date(date, "month")) |> 
+  count(month)
+
+total_articles_monthly <- ggplot(n_articles_monthly, aes(x = month, y = n)) +
+  geom_line() +
+  labs(
+    title = "Count of Articles per Month",
+    subtitle = "AI and the Job Market, The Guardian (Nov 2022 - Sept 2025)",
+    x = "Month",
+    y = "Article Count") + 
+  scale_x_date(date_labels = "%b %Y", date_breaks = "2 month") + 
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+total_articles_monthly
+```
+```{r}
+summary(n_articles_monthly$n)
+```
+
+On average, the Guardian published about 8 articles per month on AI and the job market each month, with peaks of 19 articles in May 2023 and in June 2025. 
+
+**Word Clouds**
+
+News article titles can be just as effective as the article text itself, if not even more, as they often grab attention and begin shaping readers’ perceptions of an article before they engage with the full text. Below is a word cloud of the most common words appearing in article titles. Some words were removed due to redundancy (ex. “AI” and “jobs”), while others were excluded because they were not relevant to sentiment analysis (ex. “Australian” and “UK”).
+
+
+```{r}
+# convert to corpus
+headlines_corpus <- corpus(articles$title)
+
+set.seed(123)
+headlines_dfm2 <- tokens(headlines_corpus,
+                     remove_punct=TRUE,
+                     remove_numbers = TRUE) |> 
+  tokens_select(pattern=c(stopwords("en"),
+          "ai","artificial", "jobs", "job", "says", "australian", "us", 
+          "uk", "it's"),
+          selection="remove") |> 
+  dfm()
+
+textplot_wordcloud(headlines_dfm2) 
+```
+In the headline word cloud, several terms signaling concern or urgency are visible, including “risk,” “warns,” “replace,” and “cuts.” Additionally, words suggesting large-scale change appear frequently, such as “boom,” “revolution,” and “apocalypse.”
+
+Interestingly, the word cloud generated from article body text differs from the headline cloud, which may suggest that sentiments are stronger in headlines compared in article text However, this difference may also be a result of the longer length of article body text relative to headlines.
+
+```{r}
+# convert to corpus
+text_corpus <- corpus(articles$body_text)
+
+# word cloud for text
+set.seed(47)
+text_dfm2 <- tokens(text_corpus,
+                     remove_punct=TRUE,
+                     remove_numbers = TRUE) |> 
+  tokens_select(pattern=c(stopwords("en"),
+                          "ai","artificial", "intelligence", "said", "says", 
+                          "australian", "us", "uk", "it's", "make", "much", 
+                          "may", "can"),
+                selection="remove") |> 
+  dfm()
+
+textplot_wordcloud(text_dfm2, max_words = 100) 
+```
+
+As expected, the article text highlights common actors in discussions of AI and the labor market, including “people,” “workers,” “human,” “companies,” and “tech.” Words such as “future,” “potential,” “good,” and “better” may indicate positive sentiment toward AI, although their interpretation would need further context. 
+
+** Word Frequencies **
+
+To further explore word usage, the code below creates a document–feature matrix that records the frequency of terms occurring in each document. This allows for an examination of the most common words across the dataset.
+
+```{r}
+# processing and cleaning
+guardian_corpus <- corpus(articles, text_field = "body_text")
+#summary(guardian_corpus) # ran this to check corpus object
+
+guardian_tokens <- tokens(guardian_corpus,
+                          remove_punct = TRUE,
+                          remove_numbers = TRUE)
+guardian_tokens <- tokens_tolower(guardian_tokens)
+
+rem_stopwords <- c("said", "say", "use", "can", "one", "get", "artificial", "ai", "work", "tech", "job", "jobs", "also", "made", "make", "many", "must", "austrailian", "uk")
+
+guardian_tokens <- tokens_remove(guardian_tokens, c(stopwords("en"), rem_stopwords))
+guardian_tokens <- tokens_wordstem(guardian_tokens, language = "english")
+```
+
+```{r}
+# create dfm
+guardian_dfm <- dfm(guardian_tokens)
+topfeatures(guardian_dfm, 50)
+```
+
+Many frequently occurring words are expected, such as “people” and “technology.” Interestingly, the term “human” appears 564 times, compared to 791 instances of “people.” This difference may suggest intentionality in the use of “human,” particularly in discussions of technology. The term “human” may function as a more explicit contrast to technology, potentially implying tension or struggle between the two.
+
+# Data Analysis 
+
+For a more robust and in-depth analysis, I implement structural topic modeling (STM) to test my hypothesis that fear and concern regarding AI’s impact on the job market have increased over time. As an initial step, I use the Loughran–McDonald dictionary to explore sentiments related to uncertainty and risk in discussions of the job market and the economy. This dictionary is tailored for economic and financial research and includes the following sentiment categories: negative, positive, uncertainty, litigious, strong modal, weak modal, and constraining.
+
+Below is the code used to convert the corpus into a data frame containing sentiment features derived from the dictionary.
+
+```{r}
+#data_dictionary_LoughranMcDonald # run to see themes
+
+article_sentiment_lm <- liwcalike(guardian_corpus, data_dictionary_LoughranMcDonald)
+
+article_sentiment_lm$date <- guardian_corpus$date
+article_sentiment_lm$date <- as.Date(article_sentiment_lm$date)
+head(article_sentiment_lm)
+```
+
+Above, the `article_sentiment_lm` dataset holds sentiment scores for each article. For this project, I focus on the "negative", "positive" and "uncertainty" sentiments. The code below produces a line graph visualizing changes in average monthly sentiment scores, with each line representing one sentiment category.
+
+```{r}
+# create a df of monthly sentiments
+article_sentiment_lm <- article_sentiment_lm |> 
+  mutate(month = floor_date(date, "month"))
+
+monthly_sentiment <- article_sentiment_lm |> 
+  group_by(month) |> 
+  summarise(
+    mean_positive = mean(positive, na.rm=TRUE),
+    mean_negative = mean(negative, na.rm=TRUE),
+    mean_uncertainty = mean(uncertainty, na.rm=TRUE),
+    n_articles = n()
+  )
+
+# plot
+ggplot(monthly_sentiment, aes(x = month)) +
+  geom_line(aes(y = mean_positive, color = "Positive")) +
+  geom_line(aes(y = mean_negative, color = "Negative")) +
+  geom_line(aes(y = mean_uncertainty, color = "Uncertainty")) +
+  labs(
+    title = "Average Monthly Article Sentiments",
+    subtitle = "AI and the Job Market, The Guardian (Nov 2022 - Sept 2025)",
+    x = "Month",
+    y = "Average Sentiment Score",
+    color = "Sentiment Category") + 
+  theme_bw() 
+```
+Above, the sentiment scores seem to vary by month, but it appears that the increases and decreases across categories somewhat align. The simple linear models below assess if statistically significant patterns can be parsed out from the monthly sentiment data.
+
+```{r}
+neg_mod <- lm(mean_negative ~ month, data = monthly_sentiment)
+print("Negative Sentiment")
+summary(neg_mod)
+confint(neg_mod)
+
+unc_mod <- lm(mean_uncertainty ~ month, data = monthly_sentiment)
+print("Uncertain Sentiment")
+summary(unc_mod)
+confint(unc_mod)
+
+pos_mod <- lm(mean_positive ~ month, data = monthly_sentiment)
+print("Positive Sentiment")
+summary(pos_mod)
+confint(pos_mod)
+```
+In these models, the confidence intervals for all sentiment categories include zero, indicating no statistical evidence of a linear increase or decrease in sentiment over time. As a result, the hypothesis that negative sentiment (such as fear or concern) has increased over time is not supported by these models. However, given the presence of clear peaks in article volume, I next employ structural topic modeling to examine whether topic prevalence or sentiment differs during periods of heightened coverage. Structural topic modeling allows for the identification of dominant topics and how they vary over time. The code below plots the top topics identified in the dataset.
+
+```{r}
+# defining pos and neg sentiments
+article_sentiment_lm$total_positive <- article_sentiment_lm$positive
+article_sentiment_lm$total_negative <- article_sentiment_lm$negative + article_sentiment_lm$uncertainty
+
+# adding sentiments to corpus
+guardian_corpus$total_positive_lm <- as.numeric(article_sentiment_lm$total_positive)
+guardian_corpus$total_negative_lm <- as.numeric(article_sentiment_lm$total_negative)
+
+# convert dfm
+guardian_stm <- convert(guardian_dfm, to = "stm")
+
+# choose number of topics
+k <- 5
+
+# tpm df
+guardian_covariates_lm <- data.frame(
+  total_positive_lm = guardian_corpus$total_positive_lm,
+  total_negative_lm = guardian_corpus$total_negative_lm
+)
+
+guardian_covariates_lm$doc_id <- docnames(guardian_dfm)
+
+guardian_model_lm <- stm(
+  documents = guardian_stm$documents,
+  vocab = guardian_stm$vocab,
+  K = k,
+  prevalence = ~ total_positive_lm + total_negative_lm,
+  data = guardian_covariates_lm,
+  max.em.its = 1000,
+  seed = 456,
+  init.type = "Spectral",
+  verbose = FALSE)
+```
+
+```{r}
+plot(guardian_model_lm, type = "summary")
+```
+
+Above, the most prominent topics identified in the articles are displayed. The proportions reflect the share of articles in the dataset associated with each topic. The topics can be interpreted as follows:
+
+Topic 1: People and Technology
+
+Topic 2: Company, Culture, and Employment
+
+Topic 3: Governance
+
+Topic 4: Humans and AI
+
+Topic 5: Companies and Technology
+
+The code below explores these topics in relation to the peaks in article publishing. With this, I examine whether certain topics are more prevalent during peak months than during non-peak months. 
+
+```{r}
+#stm and peaks - identify peaks
+top_20pct <- quantile(monthly_sentiment$n_articles, 0.8)
+
+monthly_sentiment <- monthly_sentiment |> 
+  mutate(peak = n_articles >= top_20pct)
+
+# theta
+guardian_lm_theta <- guardian_model_lm$theta
+top_topics_df <- data.frame(guardian_lm_theta)
+top_topics_df$date <- guardian_corpus$date
+top_topics_df$month <- floor_date(top_topics_df$date, "month")
+
+# adding peak identifier
+colnames(top_topics_df)[1:5] <- c("People_Technology", "Company_Culture", "Governance", "Humans_AI", "Companies_Tech") 
+
+top_topics_df <- top_topics_df |> 
+  left_join(monthly_sentiment |> 
+              select(month, peak), by = "month")
+
+# peak vs non peak: topic avgs
+topic_peak_summary <- top_topics_df |> 
+  group_by(peak) |> 
+  summarise(across(People_Technology:Companies_Tech, mean))
+```
+
+```{r}
+# visualize
+peakplot_df <- topic_peak_summary |> 
+  pivot_longer(cols=People_Technology:Companies_Tech, names_to = "Topic", values_to = "Mean_Proportion")
+
+ggplot(peakplot_df, aes(x = Topic, y = Mean_Proportion, fill = peak)) +
+  geom_col(position = "dodge") +
+  labs(
+    title = "Prevalence of Top Topics",
+    subtitle = "AI and the Job Market, The Guardian (Nov 2022 - Sept 2025)",
+    x = "Topic",
+    y = "Proportion",
+    fill = "Peak Status") +
+  scale_fill_manual(
+    values = c(`FALSE` = "darkblue", `TRUE` = "green"),
+    labels = c("Not Peak", "Peak")) +
+  theme_bw() 
+  #theme(axis.text.x = element_text(angle = 10, hjust = 1))
+```
+
+In the bar chart above, discussions of governance and companies appear more frequently during peak periods than during their respective non-peak periods. This pattern may reflect responses to political, cultural, or economic events, such as proposed AI-related legislation or waves of mass layoffs.
+
+# Conclusion
+
+Using sentiment analysis and structural topic modeling, the results do not support my hypothesis that fear or concern about AI increases over time. Instead, negative sentiment appears consistently higher than positive or uncertainty-related sentiment in coverage of AI and the job market. While my temporal hypothesis was not supported, the broader expectation that concerns about AI are greater than optimism or excitement is supported by the findings.
+
+Though there were not statistically significant increases in sentiment, there are clear peaks in the publications about AI and the job market. This in itself is an interesting finding, as it suggests that cultural, political, or economic events may drive bursts of media attention to AI-related labor issues. Additionally, the structural topic modeling results indicate that discussions related to governance and companies are more prominent during peak periods than during non-peak periods. As established in prior studies, American sentiment regarding AI is less hopeful in regards to the economy and the job market. Thus, peaks in discussions regarding governance and companies would align with these broader public concerns.
+
+Future research using alternative data sources may yield additional insights. For example, Reddit discussions among job seekers, coverage from more sensationalized news outlets, or social media content may exhibit stronger or more polarized sentiments surrounding AI and employment.
+
+# Works Cited
+
+Capstick, Emily. “The AI Index 2025 Annual Report, Chapter 8.” AI Index Steering Committee, Institute for Human-Centered AI, Stanford University, Stanford, CA, April 2025.
+https://doi.org/10.48550/arXiv.2504.07139 
+
+Guardian Open Platform: https://open-platform.theguardian.com/. 
+
+API Documentation: https://open-platform.theguardian.com/documentation/
